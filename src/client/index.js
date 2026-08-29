@@ -5,15 +5,15 @@
  * row (above Settings), matching the DSH sidebar footer button style. Clicking
  * opens a full-viewport overlay panel styled after the Settings panel.
  *
- * Panel has two tabs: 图标 (Icons) — a flat grid of all 70 ic_ds_* glyphs
- * from @deepseek-ai/dsh-client-ui-primitives — and 颜色 (Colors), empty for now.
- *
+ * Tabs: 图标 (Icons), 颜色 (Colors), 字体 (Fonts), 动画 (Animation).
  * UI text is localized through the harness `locale` service (zh + en).
  */
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { createElement, Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getColorGroups } from './color-data.js'
 import { getFontGroups } from './font-data.js'
+import { getMotionTokens } from './animation-data.js'
+import { useCopyToast, useAutoFocus, SearchBar, PillGroup, Group, TokenTable, TokenRow, TokenCell } from './shared.js'
+import { ComponentPlayground } from './component-playground.js'
 
 export const inject = ['slots', 'locale']
 
@@ -26,6 +26,10 @@ const ZH = {
   'tab.icons': '图标',
   'tab.colors': '颜色',
   'tab.fonts': '字体',
+  'tab.animation': '动画',
+  'tab.components': '组件',
+  'anim.easing': '缓动函数',
+  'anim.duration': '过渡时长',
 }
 const EN = {
   'trigger.label': 'Design System',
@@ -34,16 +38,14 @@ const EN = {
   'tab.icons': 'Icons',
   'tab.colors': 'Colors',
   'tab.fonts': 'Fonts',
+  'tab.animation': 'Animation',
+  'tab.components': 'Components',
+  'anim.easing': 'Easing',
+  'anim.duration': 'Duration',
 }
 
 /** Inline CSS scoped under a plugin-owned data attribute on the overlay root. */
 const CSS = [
-  /* ── Wrapper: fills the footer-action row so the button's width calc
-     resolves against the full row, matching the Settings trigger which has
-     no wrapper (it is the direct flex child). Rail: shrinks to content. ── */
-  '.dsys-wrap { flex: 1; min-width: 0; display: flex; }',
-  '.dsys-wrap-rail { flex: none; }',
-
   /* ── Sidebar trigger button ── */
   '.dsys-trigger {',
   '  flex: none; display: flex; align-items: center; gap: 8px;',
@@ -61,9 +63,9 @@ const CSS = [
   '}',
   '.dsys-trigger-label { overflow: hidden; white-space: nowrap; }',
 
-  /* ── Overlay (matches Settings panel mask + panel geometry) ── */
+  /* ── Overlay ── */
   '.dsys-overlay {',
-  '  position: fixed; inset: 0; z-index: 1000;',
+  '  position: fixed; inset: 0; z-index: 90;',
   '  display: flex; align-items: center; justify-content: center;',
   '}',
   '.dsys-mask {',
@@ -126,8 +128,11 @@ const CSS = [
   '.dsys-body {',
   '  flex: 1; min-height: 0; padding: 0 24px 24px; overflow-y: auto;',
   '}',
+  '.dsys-body-nopad {',
+  '  padding: 0; display: flex; flex-direction: column;',
+  '}',
 
-  /* ── Search input ── */
+  /* ── Search ── */
   '.dsys-search {',
   '  padding: 16px 0 0; display: flex; gap: 8px;',
   '}',
@@ -158,25 +163,28 @@ const CSS = [
   '  color: var(--dsw-alias-label-primary);',
   '}',
 
-  /* ── Size filter buttons ── */
-  '.dsys-size-filters {',
+  /* ── Pill filters (unified: size filter + sub-tabs) ── */
+  '.dsys-pill-group {',
   '  display: flex; gap: 8px; padding-top: 12px; flex-wrap: wrap;',
   '}',
-  '.dsys-size-btn {',
+  '.dsys-pill {',
   '  padding: 4px 12px; border: 1px solid var(--dsw-alias-border-l2);',
   '  border-radius: 999px; background: transparent; cursor: pointer;',
   '  font-family: inherit; font-size: 13px; line-height: 20px;',
   '  color: var(--dsw-alias-label-secondary);',
   '}',
-  '.dsys-size-btn:hover {',
+  '.dsys-pill:hover {',
   '  background: var(--dsw-alias-interactive-bg-hover);',
   '  color: var(--dsw-alias-label-primary);',
   '}',
-  '.dsys-size-btn-active {',
+  '.dsys-pill-active {',
   '  background: var(--dsw-alias-label-primary);',
   '  color: var(--dsw-alias-bg-layer-2);',
   '  border-color: var(--dsw-alias-label-primary);',
   '}',
+  /* Pill group inside a group header loses its top padding so it
+     stays vertically aligned with the title text. */
+  '.dsys-group-header .dsys-pill-group { padding-top: 0; }',
 
   /* ── Icon grid ── */
   '.dsys-icon-grid {',
@@ -231,51 +239,55 @@ const CSS = [
   '  max-width: 100%; overflow: hidden;',
   '}',
 
-  /* ── Color tab: group ── */
-  '.dsys-color-group {',
+  /* ── Group (unified: colors, fonts, animation) ── */
+  '.dsys-group {',
   '  padding-top: 20px;',
   '}',
-  '.dsys-color-group-header {',
+  '.dsys-group-header {',
   '  display: flex; align-items: center;',
   '  gap: 8px; padding-bottom: 12px;',
   '}',
-  '.dsys-color-group-title {',
+  '.dsys-group-title {',
   '  font-size: 14px; font-weight: 500; line-height: 22px;',
-  '  color: var(--dsw-alias-label-primary); flex: none;',
-  '}',
-
-  /* ── Color tab: light/dark sub-tabs ── */
-  '.dsys-color-subtabs {',
-  '  display: flex; gap: 4px;',
-  '}',
-  '.dsys-color-subtab {',
-  '  padding: 2px 12px; border: 1px solid var(--dsw-alias-border-l2);',
-  '  border-radius: 999px; background: transparent; cursor: pointer;',
-  '  font-family: inherit; font-size: 12px; line-height: 18px;',
-  '  color: var(--dsw-alias-label-secondary);',
-  '}',
-  '.dsys-color-subtab:hover {',
-  '  background: var(--dsw-alias-interactive-bg-hover);',
   '  color: var(--dsw-alias-label-primary);',
   '}',
-  '.dsys-color-subtab-active {',
-  '  background: var(--dsw-alias-label-primary);',
-  '  color: var(--dsw-alias-bg-layer-2);',
-  '  border-color: var(--dsw-alias-label-primary);',
-  '}',
 
-  /* ── Color tab: 3-column table ── */
-  '.dsys-color-table {',
+  /* ── Table (unified: colors, fonts, animation) ── */
+  '.dsys-table {',
   '  width: 100%;',
   '}',
-  '.dsys-color-row {',
+  '.dsys-table-header-row {',
+  '  display: flex; align-items: center; height: 32px;',
+  '  border-bottom: 1px solid var(--dsw-alias-border-l2);',
+  '}',
+  '.dsys-table-header-text {',
+  '  font-size: 12px; line-height: 18px; font-weight: 500;',
+  '  color: var(--dsw-alias-label-tertiary);',
+  '}',
+  '.dsys-table-row {',
   '  display: flex; align-items: center; height: 40px;',
   '  border-bottom: 1px solid var(--dsw-alias-border-l1);',
   '  cursor: pointer; border-radius: 4px;',
   '}',
-  '.dsys-color-row:hover {',
+  '.dsys-table-row:hover {',
   '  background: var(--dsw-alias-interactive-bg-hover);',
   '}',
+
+  /* ── Token name / prop (unified across all tabs) ── */
+  '.dsys-token-name {',
+  '  font-size: 13px; line-height: 20px;',
+  '  color: var(--dsw-alias-label-primary);',
+  '  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;',
+  '  font-family: var(--ds-font-family-code);',
+  '}',
+  '.dsys-token-prop {',
+  '  font-size: 13px; line-height: 20px;',
+  '  color: var(--dsw-alias-label-primary);',
+  '  font-family: var(--ds-font-family-code);',
+  '  white-space: nowrap;',
+  '}',
+
+  /* ── Color tab: per-column widths ── */
   '.dsys-color-col-swatch {',
   '  flex: 1; display: flex; align-items: center; align-self: stretch; gap: 10px;',
   '  padding: 0 12px; box-sizing: border-box; min-width: 0;',
@@ -292,56 +304,12 @@ const CSS = [
   '  flex: none; width: 16px; height: 16px; border-radius: 4px;',
   '  border: 1px solid var(--dsw-alias-border-l2);',
   '}',
-  '.dsys-color-token-name {',
-  '  font-size: 13px; line-height: 20px;',
-  '  color: var(--dsw-alias-label-primary);',
-  '  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;',
-  '  font-family: var(--ds-font-family-code);',
-  '}',
-  '.dsys-color-value-text {',
-  '  font-size: 13px; line-height: 20px;',
-  '  color: var(--dsw-alias-label-primary);',
-  '  font-family: var(--ds-font-family-code);',
-  '  white-space: nowrap; text-transform: uppercase;',
-  '}',
   '.dsys-color-no-ref {',
   '  font-size: 13px; line-height: 20px;',
   '  color: var(--dsw-alias-label-dimmed);',
   '}',
-  '.dsys-color-header-row {',
-  '  display: flex; align-items: center; height: 32px;',
-  '  border-bottom: 1px solid var(--dsw-alias-border-l2);',
-  '}',
-  '.dsys-color-header-text {',
-  '  font-size: 12px; line-height: 18px; font-weight: 500;',
-  '  color: var(--dsw-alias-label-tertiary);',
-  '}',
 
-  /* ── Font tab: group ── */
-  '.dsys-font-group {',
-  '  padding-top: 20px;',
-  '}',
-  '.dsys-font-group-header {',
-  '  display: flex; align-items: center;',
-  '  gap: 8px; padding-bottom: 12px;',
-  '}',
-  '.dsys-font-group-title {',
-  '  font-size: 14px; font-weight: 500; line-height: 22px;',
-  '  color: var(--dsw-alias-label-primary);',
-  '}',
-
-  /* ── Font tab: 4-column table ── */
-  '.dsys-font-table {',
-  '  width: 100%;',
-  '}',
-  '.dsys-font-row {',
-  '  display: flex; align-items: center; height: 40px;',
-  '  border-bottom: 1px solid var(--dsw-alias-border-l1);',
-  '  cursor: pointer; border-radius: 4px;',
-  '}',
-  '.dsys-font-row:hover {',
-  '  background: var(--dsw-alias-interactive-bg-hover);',
-  '}',
+  /* ── Font tab: per-column widths ── */
   '.dsys-font-col-token {',
   '  flex: 1; display: flex; align-items: center; align-self: stretch;',
   '  padding: 0 12px; box-sizing: border-box; min-width: 0;',
@@ -358,25 +326,112 @@ const CSS = [
   '  flex: none; display: flex; align-items: center; align-self: stretch;',
   '  width: 100px; padding: 0 12px; box-sizing: border-box;',
   '}',
-  '.dsys-font-token-name {',
-  '  font-size: 13px; line-height: 20px;',
-  '  color: var(--dsw-alias-label-primary);',
-  '  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;',
-  '  font-family: var(--ds-font-family-code);',
+
+  /* ── Animation tab: per-column widths ── */
+  '.dsys-anim-col-token {',
+  '  flex: 1; display: flex; align-items: center; align-self: stretch;',
+  '  padding: 0 12px; box-sizing: border-box; min-width: 0;',
   '}',
-  '.dsys-font-prop {',
-  '  font-size: 13px; line-height: 20px;',
-  '  color: var(--dsw-alias-label-primary);',
-  '  font-family: var(--ds-font-family-code);',
-  '  white-space: nowrap;',
+  '.dsys-anim-col-value {',
+  '  flex: none; display: flex; align-items: center; align-self: stretch;',
+  '  width: 280px; padding: 0 12px; box-sizing: border-box;',
   '}',
-  '.dsys-font-header-row {',
-  '  display: flex; align-items: center; height: 32px;',
-  '  border-bottom: 1px solid var(--dsw-alias-border-l2);',
+
+  /* ── Component playground ── */
+  '.dsys-cp-root {',
+  '  display: flex; flex-direction: column;',
+  '  height: 100%; min-height: 0;',
   '}',
-  '.dsys-font-header-text {',
+  '.dsys-cp-tabs {',
+  '  flex: none; display: flex; gap: 0;',
+  '  padding: 16px 24px 0; border-bottom: 1px solid var(--dsw-alias-border-l2);',
+  '}',
+  '.dsys-cp-tab {',
+  '  padding: 8px 16px; border: none; background: transparent; cursor: pointer;',
+  '  font-family: inherit; font-size: 14px; line-height: 22px;',
+  '  color: var(--dsw-alias-label-secondary);',
+  '  border-bottom: 2px solid transparent; margin-bottom: -1px;',
+  '}',
+  '.dsys-cp-tab:hover { color: var(--dsw-alias-label-primary); }',
+  '.dsys-cp-tab-active {',
+  '  color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-label-primary);',
+  '}',
+  '.dsys-cp-cat {',
+  '  padding: 8px 12px 8px 0; font-size: 11px; line-height: 22px;',
+  '  color: var(--dsw-alias-label-tertiary); border-bottom: 2px solid transparent;',
+  '  margin-bottom: -1px;',
+  '}',
+  '.dsys-cp-body {',
+  '  flex: 1; min-height: 0; display: flex; gap: 0;',
+  '}',
+  '.dsys-cp-preview {',
+  '  flex: 1; min-width: 0; padding: 24px;',
+  '  display: flex; align-items: center; justify-content: center;',
+  '  background: var(--dsw-specific-sidebar-fill);',
+  '  border-right: 1px solid var(--dsw-alias-border-l2);',
+  '  overflow: auto;',
+  '}',
+  '.dsys-cp-preview-inner {',
+  '  display: flex; flex-direction: column; align-items: center; gap: 16px;',
+  '  padding: 32px;',
+  '  max-width: 360px; width: 100%;',
+  '}',
+  '.dsys-cp-config {',
+  '  flex: none; width: 280px; padding: 20px 16px;',
+  '  overflow-y: auto;',
+  '  display: flex; flex-direction: column; gap: 16px;',
+  '}',
+  '.dsys-cp-field {',
+  '  display: flex; flex-direction: column; gap: 4px;',
+  '}',
+  '.dsys-cp-field-label {',
   '  font-size: 12px; line-height: 18px; font-weight: 500;',
-  '  color: var(--dsw-alias-label-tertiary);',
+  '  color: var(--dsw-alias-label-secondary);',
+  '}',
+  '.dsys-cp-field-select {',
+  '  height: 32px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2);',
+  '  border-radius: 6px; background: var(--dsw-alias-bg-layer-1);',
+  '  color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 13px;',
+  '  outline: none;',
+  '}',
+  '.dsys-cp-field-select:focus { border-color: var(--dsw-alias-label-primary); }',
+  '.dsys-cp-field-input {',
+  '  height: 32px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2);',
+  '  border-radius: 6px; background: var(--dsw-alias-bg-layer-1);',
+  '  color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 13px;',
+  '  outline: none;',
+  '}',
+  '.dsys-cp-field-input:focus { border-color: var(--dsw-alias-label-primary); }',
+  '.dsys-cp-toggle-row {',
+  '  display: flex; align-items: center; justify-content: space-between;',
+  '}',
+  '.dsys-cp-toggle {',
+  '  width: 36px; height: 20px; padding: 0; border: none;',
+  '  border-radius: 999px; cursor: pointer; position: relative;',
+  '  background: var(--dsw-alias-border-l2); transition: background .15s ease;',
+  '}',
+  '.dsys-cp-toggle-on { background: var(--dsw-alias-label-primary); }',
+  '.dsys-cp-toggle-knob {',
+  '  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;',
+  '  border-radius: 50%; background: #fff; transition: transform .15s ease;',
+  '}',
+  '.dsys-cp-toggle-on .dsys-cp-toggle-knob { transform: translateX(16px); }',
+  '.dsys-cp-config-footer {',
+  '  padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l2);',
+  '  margin-top: 4px;',
+  '}',
+  '.dsys-cp-prompt-copy {',
+  '  width: 100%; height: 36px; padding: 0 12px;',
+  '  border: 1px solid var(--dsw-alias-border-l2);',
+  '  border-radius: 8px; background: var(--dsw-alias-bg-layer-1); cursor: pointer;',
+  '  font-family: inherit; font-size: 13px; font-weight: 500;',
+  '  color: var(--dsw-alias-label-primary);',
+  '  display: flex; align-items: center; justify-content: center;',
+  '  transition: background .15s ease, border-color .15s ease;',
+  '}',
+  '.dsys-cp-prompt-copy:hover {',
+  '  background: var(--dsw-alias-interactive-bg-hover);',
+  '  border-color: var(--dsw-alias-label-primary);',
   '}',
 ].join('\n')
 
@@ -391,24 +446,7 @@ function injectStyle() {
   }
 }
 
-/** Palette icon (16×16) — hand-authored glyph for the design-system trigger. */
-function PaletteIcon() {
-  return createElement('svg', {
-    width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none',
-    'aria-hidden': 'true',
-  },
-    createElement('path', {
-      d: 'M8 0C3.58172 0 0 3.58172 0 8C0 12.4183 3.58172 16 8 16C8.28408 16 8.5641 15.9868 8.84082 15.9606C9.1803 15.9286 9.48433 15.7963 9.71777 15.5866C9.95139 15.3767 10.0938 15.1067 10.124 14.8184C10.1563 14.5091 10.0652 14.2026 9.86816 13.9641C9.76953 13.8444 9.6709 13.7237 9.57422 13.6016L9.57324 13.6006C9.47631 13.4782 9.38129 13.358 9.28809 13.2399C9.13376 13.0422 9.05374 12.8182 9.04395 12.5898C9.03223 12.3051 9.14163 12.0315 9.33887 11.834C9.53812 11.6345 9.80151 11.5258 10.0811 11.5254L10.0977 11.5254H10.0986C12.3184 11.5254 14.1172 9.72658 14.1172 7.50684C14.1172 3.36026 11.3797 0 8 0ZM8 1.35156C10.7065 1.35156 12.7656 4.0327 12.7656 7.50684C12.7656 8.9787 11.5717 10.1748 10.0996 10.1748C9.49749 10.1749 8.93015 10.3886 8.49805 10.7764C8.05963 11.1702 7.80638 11.7048 7.79004 12.2734C7.78701 12.3799 7.79094 12.4847 7.7998 12.5879C7.82061 12.8099 7.9168 13.0158 8.06934 13.1689C8.19288 13.2929 8.3191 13.4144 8.44727 13.5332C8.60279 13.6775 8.70657 13.8011 8.7627 13.9199C8.81738 14.0364 8.83255 14.1481 8.82324 14.2373C8.79367 14.5195 8.60322 14.6504 8.41699 14.6699C8.2793 14.6829 8.14003 14.6895 8 14.6895C4.30479 14.6895 1.31055 11.6952 1.31055 8C1.31055 4.30479 4.30479 1.31055 8 1.31055V1.35156Z',
-      fill: 'currentColor',
-    }),
-    createElement('circle', { cx: '5', cy: '5', r: '1.5', fill: 'currentColor' }),
-    createElement('circle', { cx: '9.5', cy: '4', r: '1.5', fill: 'currentColor' }),
-    createElement('circle', { cx: '4', cy: '9.5', r: '1.5', fill: 'currentColor' }),
-    createElement('circle', { cx: '9', cy: '10.5', r: '1.5', fill: 'currentColor' }),
-  )
-}
-
-/** Close icon (14×14) — matches IconCloseOutline16 from @deepseek-ai/dsh-client-ui-primitives. */
+/** Close icon (14×14). */
 function CloseIcon() {
   return createElement('svg', {
     width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none',
@@ -427,7 +465,6 @@ function CloseIcon() {
 
 /**
  * Load all Icon* components from the shared primitives module.
- * Returns a sorted array of { name, displayName, component }.
  */
 function useIcons() {
   return useMemo(function () {
@@ -448,6 +485,7 @@ function useIcons() {
 }
 
 var IconCopyOutline16 = require('@deepseek-ai/dsh-client-ui-primitives').IconCopyOutline16
+var IconGlobeOutline14 = require('@deepseek-ai/dsh-client-ui-primitives').IconGlobeOutline14
 
 /** The trigger button rendered in the sidebar footer action row. */
 function TriggerButton({ wide, open, onOpen, t }) {
@@ -459,12 +497,12 @@ function TriggerButton({ wide, open, onOpen, t }) {
     title: t('trigger.label'),
     onClick: onOpen,
   },
-    createElement(PaletteIcon, null),
+    createElement(IconGlobeOutline14, { size: 16 }),
     wide ? createElement('span', { className: 'dsys-trigger-label' }, t('trigger.label')) : null,
   )
 }
 
-/** One icon preview card. Click body copies component name; SVG button copies SVG. */
+/** One icon preview card. */
 function IconCard({ name, displayName, component: IconComponent, onCopy, onCopySvg }) {
   var svgRef = useRef(null)
 
@@ -501,17 +539,14 @@ function IconCard({ name, displayName, component: IconComponent, onCopy, onCopyS
   )
 }
 
-/** Icons tab content: search + size filter + grid. */
+// ── Icons Tab ──────────────────────────────────────────────────────
+
 function IconsTab() {
   var icons = useIcons()
   var [query, setQuery] = useState('')
   var [sizeFilter, setSizeFilter] = useState('all')
-  var [copied, setCopied] = useState(null)
-  var inputRef = useRef(null)
-
-  useEffect(function () {
-    if (inputRef.current) inputRef.current.focus()
-  }, [])
+  var inputRef = useAutoFocus()
+  var { copy, toast } = useCopyToast()
 
   var sizes = useMemo(function () {
     var set = {}
@@ -531,86 +566,52 @@ function IconsTab() {
     return true
   })
 
-  var placeholder = '从 ' + icons.length + ' 个图标中搜索'
-
-  var onCopy = useCallback(function (name) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(name)
-    }
-    setCopied({ label: name, key: Date.now() })
-  }, [])
-
-  var onCopySvg = useCallback(function () {
-    setCopied({ label: 'SVG', key: Date.now() })
-  }, [])
-
-  var onCopyFilePath = useCallback(function () {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText('packages/client/ui-primitives/src/icons/index.tsx')
-    }
-    setCopied({ label: '文件路径', key: Date.now() })
-  }, [])
+  var pillOptions = useMemo(function () {
+    var opts = [{ key: 'all', label: '全部 (' + icons.length + ')', active: sizeFilter === 'all' }]
+    sizes.forEach(function (sz) {
+      var count = icons.filter(function (icon) { return icon.name.match(new RegExp(sz + '$')) }).length
+      opts.push({ key: sz, label: sz + 'px (' + count + ')', active: sizeFilter === sz })
+    })
+    return opts
+  }, [icons, sizes, sizeFilter])
 
   return createElement('span', null,
-    createElement('div', { className: 'dsys-search' },
-      createElement('input', {
-        ref: inputRef,
-        className: 'dsys-search-input',
-        type: 'text',
-        placeholder: placeholder,
-        value: query,
-        onInput: function (e) { setQuery(e.target.value) },
-      }),
-      createElement('button', {
-        type: 'button',
-        className: 'dsys-search-copy-btn',
-        onClick: onCopyFilePath,
-      }, '复制文件路径'),
-    ),
-    createElement('div', { className: 'dsys-size-filters' },
-      createElement('button', {
-        type: 'button',
-        className: 'dsys-size-btn' + (sizeFilter === 'all' ? ' dsys-size-btn-active' : ''),
-        onClick: function () { setSizeFilter('all') },
-      }, '全部 (' + icons.length + ')'),
-      sizes.map(function (sz) {
-        var count = icons.filter(function (icon) { return icon.name.match(new RegExp(sz + '$')) }).length
-        return createElement('button', {
-          key: sz,
-          type: 'button',
-          className: 'dsys-size-btn' + (sizeFilter === sz ? ' dsys-size-btn-active' : ''),
-          onClick: function () { setSizeFilter(sz) },
-        }, sz + 'px (' + count + ')')
-      }),
-    ),
+    createElement(SearchBar, {
+      inputRef: inputRef,
+      placeholder: '从 ' + icons.length + ' 个图标中搜索',
+      query: query,
+      onQueryChange: setQuery,
+      onCopyFilePath: function () {
+        copy('packages/client/ui-primitives/src/icons/index.tsx', '文件路径')
+      },
+    }),
+    createElement(PillGroup, { options: pillOptions, onChange: setSizeFilter }),
     createElement('div', { className: 'dsys-icon-grid' },
       filtered.map(function (icon) {
         return createElement(IconCard, {
           key: icon.name, name: icon.name, displayName: icon.displayName,
-          component: icon.component, onCopy: onCopy, onCopySvg: onCopySvg,
+          component: icon.component, onCopy: function (n) { copy(n) }, onCopySvg: function () { copy('SVG', 'SVG') },
         })
       }),
     ),
-    copied !== null ? createElement(Toast, { key: copied.key, text: '已复制 ' + copied.label, onDone: function () { setCopied(null) } }) : null,
+    toast,
   )
 }
 
-/** Colors tab content: search + groups with light/dark sub-tabs. */
+// ── Colors Tab ─────────────────────────────────────────────────────
+
 function ColorsTab() {
   var groups = useMemo(function () { return getColorGroups() }, [])
   var [query, setQuery] = useState('')
   var [schemeMap, setSchemeMap] = useState({})
-  var [copied, setCopied] = useState(null)
-  var inputRef = useRef(null)
+  var inputRef = useAutoFocus()
+  var { copy, toast } = useCopyToast()
+
   var totalTokens = useMemo(function () {
     var count = 0
     groups.forEach(function (g) { count += g.tokens.length })
     return count
   }, [groups])
-
-  useEffect(function () {
-    if (inputRef.current) inputRef.current.focus()
-  }, [])
 
   var setScheme = useCallback(function (groupId, scheme) {
     setSchemeMap(function (prev) {
@@ -626,16 +627,8 @@ function ColorsTab() {
     return schemeMap[groupId] || 'light'
   }, [schemeMap])
 
-  var copyText = useCallback(function (text, label) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text)
-    }
-    setCopied({ label: label, key: Date.now() })
-  }, [])
-
   var lowerQuery = query.toLowerCase()
 
-  // Filter groups by token name, static ref, or group label (zh/en/id).
   var filteredGroups = groups.map(function (group) {
     if (!query) return { group: group, tokens: group.tokens }
     var matchedTokens = group.tokens.filter(function (token) {
@@ -645,7 +638,6 @@ function ColorsTab() {
       if (token.displayName.toLowerCase().indexOf(lowerQuery) !== -1) return true
       return false
     })
-    // Also match group label
     if (matchedTokens.length === 0) {
       if (group.label.zh.indexOf(query) !== -1 ||
           group.label.en.toLowerCase().indexOf(lowerQuery) !== -1 ||
@@ -657,27 +649,16 @@ function ColorsTab() {
   }).filter(function (gt) { return gt.tokens.length > 0 })
 
   return createElement('span', null,
-    createElement('div', { className: 'dsys-search' },
-      createElement('input', {
-        ref: inputRef,
-        className: 'dsys-search-input',
-        type: 'text',
-        placeholder: '从 ' + totalTokens + ' 个语义 Token 中搜索',
-        value: query,
-        onInput: function (e) { setQuery(e.target.value) },
-      }),
-      createElement('button', {
-        type: 'button',
-        className: 'dsys-search-copy-btn',
-        onClick: function () {
-          if (typeof navigator !== 'undefined' && navigator.clipboard) {
-            navigator.clipboard.writeText('packages/client/ui-theme/src/styles/design-platform.css')
-          }
-          setCopied({ label: '文件路径', key: Date.now() })
-        },
-      }, '复制文件路径'),
-    ),
-    createElement('div', { className: 'dsys-color-group-list' },
+    createElement(SearchBar, {
+      inputRef: inputRef,
+      placeholder: '从 ' + totalTokens + ' 个语义 Token 中搜索',
+      query: query,
+      onQueryChange: setQuery,
+      onCopyFilePath: function () {
+        copy('packages/client/ui-theme/src/styles/design-platform.css', '文件路径')
+      },
+    }),
+    createElement('div', null,
       filteredGroups.map(function (gt) {
         return createElement(ColorGroup, {
           key: gt.group.id,
@@ -685,85 +666,53 @@ function ColorsTab() {
           tokens: gt.tokens,
           scheme: getScheme(gt.group.id),
           onSchemeChange: function (s) { setScheme(gt.group.id, s) },
-          onCopy: copyText,
+          onCopy: function (val, label) { copy(val, label) },
         })
       }),
     ),
-    copied !== null ? createElement(Toast, { key: copied.key, text: '已复制 ' + copied.label, onDone: function () { setCopied(null) } }) : null,
+    toast,
   )
 }
 
 /** One color group: title + light/dark sub-tabs + 3-column table. */
 function ColorGroup({ group, tokens, scheme, onSchemeChange, onCopy }) {
-  return createElement('div', { className: 'dsys-color-group' },
-    createElement('div', { className: 'dsys-color-group-header' },
-      createElement('span', { className: 'dsys-color-group-title' }, group.label.zh),
-      createElement('div', { className: 'dsys-color-subtabs' },
-        createElement('button', {
-          type: 'button',
-          className: 'dsys-color-subtab' + (scheme === 'light' ? ' dsys-color-subtab-active' : ''),
-          onClick: function () { onSchemeChange('light') },
-        }, '亮色'),
-        createElement('button', {
-          type: 'button',
-          className: 'dsys-color-subtab' + (scheme === 'dark' ? ' dsys-color-subtab-active' : ''),
-          onClick: function () { onSchemeChange('dark') },
-        }, '暗色'),
-      ),
-    ),
-    createElement('div', { className: 'dsys-color-table' },
-      // Header row
-      createElement('div', { className: 'dsys-color-header-row' },
-        createElement('div', { className: 'dsys-color-col-swatch' },
-          createElement('span', { className: 'dsys-color-header-text' }, 'Token'),
-        ),
-        createElement('div', { className: 'dsys-color-col-ref' },
-          createElement('span', { className: 'dsys-color-header-text' }, '静态 Token'),
-        ),
-        createElement('div', { className: 'dsys-color-col-value' },
-          createElement('span', { className: 'dsys-color-header-text' }, '色值'),
-        ),
-      ),
+  var subTabs = [
+    { key: 'light', label: '亮色', active: scheme === 'light' },
+    { key: 'dark', label: '暗色', active: scheme === 'dark' },
+  ]
+
+  var columns = [
+    { key: 'token', label: 'Token', className: 'dsys-color-col-swatch' },
+    { key: 'ref', label: '静态 Token', className: 'dsys-color-col-ref' },
+    { key: 'value', label: '色值', className: 'dsys-color-col-value' },
+  ]
+
+  return createElement(Group, {
+    title: group.label.zh,
+    headerRight: createElement(PillGroup, { options: subTabs, onChange: onSchemeChange }),
+  },
+    createElement(TokenTable, { columns: columns },
       tokens.map(function (token) {
         var data = scheme === 'dark' ? token.dark : token.light
-        return createElement('div', {
+        return createElement(TokenRow, {
           key: token.name,
-          className: 'dsys-color-row',
           title: token.name,
-          onClick: function (e) {
-            var col = e.target.closest('[data-col]')
-            if (!col) return
-            var val = col.getAttribute('data-col')
-            if (!val) return
-            onCopy(val, val)
-          },
+          onCopy: function (val) { onCopy(val, val) },
         },
-          // Col 1: swatch + token name
-          createElement('div', {
-            className: 'dsys-color-col-swatch',
-            'data-col': token.name,
-          },
+          createElement(TokenCell, { className: 'dsys-color-col-swatch', dataCol: token.name },
             createElement('span', { className: 'dsys-color-swatch', style: { background: data.value } }),
-            createElement('span', { className: 'dsys-color-token-name' }, token.displayName),
+            createElement('span', { className: 'dsys-token-name' }, token.displayName),
           ),
-          // Col 2: swatch + static ref or "—"
-          createElement('div', {
-            className: 'dsys-color-col-ref',
-            'data-col': data.ref || '',
-          },
+          createElement(TokenCell, { className: 'dsys-color-col-ref', dataCol: data.ref || '' },
             data.ref
               ? [
                   createElement('span', { key: 's', className: 'dsys-color-swatch', style: { background: data.value } }),
-                  createElement('span', { key: 'n', className: 'dsys-color-token-name' }, data.ref),
+                  createElement('span', { key: 'n', className: 'dsys-token-name' }, data.ref),
                 ]
               : createElement('span', { className: 'dsys-color-no-ref' }, '\u2014'),
           ),
-          // Col 3: value
-          createElement('div', {
-            className: 'dsys-color-col-value',
-            'data-col': data.value,
-          },
-            createElement('span', { className: 'dsys-color-value-text' }, data.value),
+          createElement(TokenCell, { className: 'dsys-color-col-value', dataCol: data.value },
+            createElement('span', { className: 'dsys-token-prop', style: { textTransform: 'uppercase' } }, data.value),
           ),
         )
       }),
@@ -771,28 +720,19 @@ function ColorGroup({ group, tokens, scheme, onSchemeChange, onCopy }) {
   )
 }
 
-/** Fonts tab content: search + two groups (UI, Markdown). */
+// ── Fonts Tab ──────────────────────────────────────────────────────
+
 function FontsTab() {
   var groups = useMemo(function () { return getFontGroups() }, [])
   var [query, setQuery] = useState('')
-  var [copied, setCopied] = useState(null)
-  var inputRef = useRef(null)
+  var inputRef = useAutoFocus()
+  var { copy, toast } = useCopyToast()
+
   var totalTokens = useMemo(function () {
     var count = 0
     groups.forEach(function (g) { count += g.tokens.length })
     return count
   }, [groups])
-
-  useEffect(function () {
-    if (inputRef.current) inputRef.current.focus()
-  }, [])
-
-  var copyText = useCallback(function (text) {
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(text)
-    }
-    setCopied({ label: text, key: Date.now() })
-  }, [])
 
   var lowerQuery = query.toLowerCase()
 
@@ -806,7 +746,6 @@ function FontsTab() {
       if (token.lineHeight.toLowerCase().indexOf(lowerQuery) !== -1) return true
       return false
     })
-    // Also match group label
     if (matchedTokens.length === 0) {
       if (group.label.zh.indexOf(query) !== -1 ||
           group.label.en.toLowerCase().indexOf(lowerQuery) !== -1 ||
@@ -818,97 +757,57 @@ function FontsTab() {
   }).filter(function (gt) { return gt.tokens.length > 0 })
 
   return createElement('span', null,
-    createElement('div', { className: 'dsys-search' },
-      createElement('input', {
-        ref: inputRef,
-        className: 'dsys-search-input',
-        type: 'text',
-        placeholder: '从 ' + totalTokens + ' 个字体 Token 中搜索',
-        value: query,
-        onInput: function (e) { setQuery(e.target.value) },
-      }),
-      createElement('button', {
-        type: 'button',
-        className: 'dsys-search-copy-btn',
-        onClick: function () {
-          if (typeof navigator !== 'undefined' && navigator.clipboard) {
-            navigator.clipboard.writeText('packages/client/ui-theme/src/styles/gradient-shadow-text.css')
-          }
-          setCopied({ label: '文件路径', key: Date.now() })
-        },
-      }, '复制文件路径'),
-    ),
-    createElement('div', { className: 'dsys-color-group-list' },
+    createElement(SearchBar, {
+      inputRef: inputRef,
+      placeholder: '从 ' + totalTokens + ' 个字体 Token 中搜索',
+      query: query,
+      onQueryChange: setQuery,
+      onCopyFilePath: function () {
+        copy('packages/client/ui-theme/src/styles/gradient-shadow-text.css', '文件路径')
+      },
+    }),
+    createElement('div', null,
       filteredGroups.map(function (gt) {
         return createElement(FontGroup, {
           key: gt.group.id,
           group: gt.group,
           tokens: gt.tokens,
-          onCopy: copyText,
+          onCopy: function (val) { copy(val) },
         })
       }),
     ),
-    copied !== null ? createElement(Toast, { key: copied.key, text: '已复制 ' + copied.label, onDone: function () { setCopied(null) } }) : null,
+    toast,
   )
 }
 
 /** One font group: title + 4-column table. */
 function FontGroup({ group, tokens, onCopy }) {
-  return createElement('div', { className: 'dsys-font-group' },
-    createElement('div', { className: 'dsys-font-group-header' },
-      createElement('span', { className: 'dsys-font-group-title' }, group.label.zh),
-    ),
-    createElement('div', { className: 'dsys-font-table' },
-      createElement('div', { className: 'dsys-font-header-row' },
-        createElement('div', { className: 'dsys-font-col-token' },
-          createElement('span', { className: 'dsys-font-header-text' }, 'Token'),
-        ),
-        createElement('div', { className: 'dsys-font-col-size' },
-          createElement('span', { className: 'dsys-font-header-text' }, 'Size'),
-        ),
-        createElement('div', { className: 'dsys-font-col-weight' },
-          createElement('span', { className: 'dsys-font-header-text' }, 'Weight'),
-        ),
-        createElement('div', { className: 'dsys-font-col-leading' },
-          createElement('span', { className: 'dsys-font-header-text' }, 'Line Height'),
-        ),
-      ),
+  var columns = [
+    { key: 'token', label: 'Token', className: 'dsys-font-col-token' },
+    { key: 'size', label: 'Size', className: 'dsys-font-col-size' },
+    { key: 'weight', label: 'Weight', className: 'dsys-font-col-weight' },
+    { key: 'leading', label: 'Line Height', className: 'dsys-font-col-leading' },
+  ]
+
+  return createElement(Group, { title: group.label.zh },
+    createElement(TokenTable, { columns: columns },
       tokens.map(function (token) {
-        return createElement('div', {
+        return createElement(TokenRow, {
           key: token.name,
-          className: 'dsys-font-row',
           title: token.name,
-          onClick: function (e) {
-            var col = e.target.closest('[data-col]')
-            if (!col) return
-            var val = col.getAttribute('data-col')
-            if (!val) return
-            onCopy(val)
-          },
+          onCopy: onCopy,
         },
-          createElement('div', {
-            className: 'dsys-font-col-token',
-            'data-col': token.name,
-          },
-            createElement('span', { className: 'dsys-font-token-name' }, token.displayName),
+          createElement(TokenCell, { className: 'dsys-font-col-token', dataCol: token.name },
+            createElement('span', { className: 'dsys-token-name' }, token.displayName),
           ),
-          createElement('div', {
-            className: 'dsys-font-col-size',
-            'data-col': token.size,
-          },
-            createElement('span', { className: 'dsys-font-prop' }, token.size),
+          createElement(TokenCell, { className: 'dsys-font-col-size', dataCol: token.size },
+            createElement('span', { className: 'dsys-token-prop' }, token.size),
           ),
-          createElement('div', {
-            className: 'dsys-font-col-weight',
-            'data-col': token.weight,
-          },
-            createElement('span', { className: 'dsys-font-prop' }, token.weight),
+          createElement(TokenCell, { className: 'dsys-font-col-weight', dataCol: token.weight },
+            createElement('span', { className: 'dsys-token-prop' }, token.weight),
           ),
-          createElement('div', {
-            className: 'dsys-font-col-leading',
-            'data-col': token.lineHeight,
-          },
-            createElement('span', { className: 'dsys-font-prop' }, token.lineHeight),
+          createElement(TokenCell, { className: 'dsys-font-col-leading', dataCol: token.lineHeight },
+            createElement('span', { className: 'dsys-token-prop' }, token.lineHeight),
           ),
         )
       }),
@@ -916,12 +815,94 @@ function FontGroup({ group, tokens, onCopy }) {
   )
 }
 
+// ── Animation Tab ──────────────────────────────────────────────────
+
+function AnimationTab() {
+  var tokens = useMemo(function () { return getMotionTokens() }, [])
+  var [query, setQuery] = useState('')
+  var inputRef = useAutoFocus()
+  var { copy, toast } = useCopyToast()
+
+  var lowerQuery = query.toLowerCase()
+
+  var easingTokens = tokens.filter(function (t) {
+    if (t.category !== 'easing') return false
+    if (query && t.name.toLowerCase().indexOf(lowerQuery) === -1) return false
+    return true
+  })
+
+  var durationTokens = tokens.filter(function (t) {
+    if (t.category !== 'duration') return false
+    if (query && t.name.toLowerCase().indexOf(lowerQuery) === -1) return false
+    return true
+  })
+
+  return createElement('span', null,
+    createElement(SearchBar, {
+      inputRef: inputRef,
+      placeholder: '从 ' + tokens.length + ' 个动画 Token 中搜索',
+      query: query,
+      onQueryChange: setQuery,
+      onCopyFilePath: function () {
+        copy('packages/client/ui-theme/src/styles/base.css', '文件路径')
+      },
+    }),
+
+    easingTokens.length > 0 ? createElement(AnimGroup, {
+      key: 'easing',
+      title: '缓动函数',
+      tokens: easingTokens,
+      onCopy: function (val) { copy(val) },
+    }) : null,
+
+    durationTokens.length > 0 ? createElement(AnimGroup, {
+      key: 'duration',
+      title: '过渡时长',
+      tokens: durationTokens,
+      onCopy: function (val) { copy(val) },
+    }) : null,
+
+    toast,
+  )
+}
+
+/** One group of animation tokens: title + 2-column table. */
+function AnimGroup({ title, tokens, onCopy }) {
+  var columns = [
+    { key: 'token', label: 'Token', className: 'dsys-anim-col-token' },
+    { key: 'value', label: 'Value', className: 'dsys-anim-col-value' },
+  ]
+
+  return createElement(Group, { title: title },
+    createElement(TokenTable, { columns: columns },
+      tokens.map(function (token) {
+        return createElement(TokenRow, {
+          key: token.name,
+          title: token.name,
+          onCopy: onCopy,
+        },
+          createElement(TokenCell, { className: 'dsys-anim-col-token', dataCol: token.name },
+            createElement('span', { className: 'dsys-token-name' }, token.displayName),
+          ),
+          createElement(TokenCell, { className: 'dsys-anim-col-value', dataCol: token.value },
+            createElement('span', { className: 'dsys-token-prop' }, token.value),
+          ),
+        )
+      }),
+    ),
+  )
+}
+
+// ── Panel shell ────────────────────────────────────────────────────
+
 /** Tab bar row. */
 function TabBar({ activeTab, onSelect, t }) {
   var tabs = [
     { id: 'icons', label: t('tab.icons') },
     { id: 'colors', label: t('tab.colors') },
     { id: 'fonts', label: t('tab.fonts') },
+    { id: 'animation', label: t('tab.animation') },
+    { id: 'components', label: t('tab.components') },
   ]
   return createElement('div', { className: 'dsys-tabs' },
     tabs.map(function (tab) {
@@ -957,15 +938,19 @@ function DesignPanel({ t, onClose }) {
         ),
       ),
       createElement(TabBar, { activeTab: activeTab, onSelect: setActiveTab, t: t }),
-      createElement('div', { className: 'dsys-body' },
+      createElement('div', { className: 'dsys-body' + (activeTab === 'components' ? ' dsys-body-nopad' : '') },
         activeTab === 'icons' ? createElement(IconsTab) :
         activeTab === 'colors' ? createElement(ColorsTab) :
         activeTab === 'fonts' ? createElement(FontsTab) :
+        activeTab === 'animation' ? createElement(AnimationTab) :
+        activeTab === 'components' ? createElement(ComponentPlayground) :
         null,
       ),
     ),
   )
 }
+
+// ── Entry point ────────────────────────────────────────────────────
 
 export function apply(ctx) {
   injectStyle()
@@ -991,7 +976,7 @@ export function apply(ctx) {
     var onOpen = useCallback(function () { setOpen(true) }, [])
     var onClose = useCallback(function () { setOpen(false) }, [])
 
-    return createElement('span', { className: 'dsys-wrap' + (wide ? '' : ' dsys-wrap-rail') },
+    return createElement(Fragment, null,
       createElement(TriggerButton, { wide: wide, open: open, onOpen: onOpen, t: t }),
       open ? createElement(DesignPanel, { t: t, onClose: onClose }) : null,
     )
